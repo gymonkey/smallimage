@@ -28,5 +28,53 @@ jobs:
 
       - name: Read images and sync
         run: |
-          # Script will be added in next task
-          echo "Sync script placeholder"
+          # Get GitHub username for GHCR prefix
+          USERNAME="${{ github.actor }}"
+
+          # Read images.txt, skip comments and empty lines
+          while IFS= read -r line || [[ -n "$line" ]]; do
+            # Skip empty lines
+            [[ -z "$line" ]] && continue
+
+            # Skip comments
+            [[ "$line" =~ ^[[:space:]]*# ]] && continue
+
+            # Trim whitespace
+            IMAGE=$(echo "$line" | xargs)
+
+            echo "Processing: $IMAGE"
+
+            # Generate GHCR target image name
+            # Replace / with _ for registry path, then reconstruct
+            TARGET="ghcr.io/${USERNAME}/${IMAGE}"
+
+            echo "Target: $TARGET"
+
+            # Check if image already exists in GHCR
+            if docker manifest inspect "$TARGET" &>/dev/null; then
+              echo "✓ Image already exists in GHCR, skipping"
+              continue
+            fi
+
+            echo "→ Pulling source image..."
+            if ! docker pull "$IMAGE"; then
+              echo "✗ Failed to pull: $IMAGE"
+              exit 1
+            fi
+
+            echo "→ Tagging image..."
+            if ! docker tag "$IMAGE" "$TARGET"; then
+              echo "✗ Failed to tag: $TARGET"
+              exit 1
+            fi
+
+            echo "→ Pushing to GHCR..."
+            if ! docker push "$TARGET"; then
+              echo "✗ Failed to push: $TARGET"
+              exit 1
+            fi
+
+            echo "✓ Successfully synced: $IMAGE → $TARGET"
+            echo "---"
+
+          done < images.txt
